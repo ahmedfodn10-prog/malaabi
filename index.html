@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ملعبي">
+<title>ملعبي مباشر</title>
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--turf:#14532d;--turf2:#186236;--chalk:#fff;--bg:#eef2ec;--ink:#0f2218;--mute:#5b6d61;--flag:#ffcf33}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Alexandria,Tahoma,sans-serif}
+header{background:repeating-linear-gradient(90deg,var(--turf) 0 44px,var(--turf2) 44px 88px);color:var(--chalk);padding:calc(14px + env(safe-area-inset-top)) 14px 0;border-bottom:4px solid var(--chalk)}
+h1{margin:0 0 8px;font-size:1.4rem}h2{font-size:1rem;margin:18px 0 6px}
+nav{display:flex;gap:4px}nav button{flex:1;background:none;color:var(--chalk);border:0;border-radius:8px 8px 0 0}
+nav button.on{background:var(--bg);color:var(--ink)}
+main{max-width:520px;margin:auto;padding:12px 12px calc(30px + env(safe-area-inset-bottom))}
+button,input,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #b9c6bd;background:#fff;color:var(--ink);width:100%;min-width:0}
+button{font-weight:600}.go{background:var(--flag);border:0}
+form>*,.row{margin-top:8px}.row{display:flex;gap:8px}
+.m{background:#fff;border-radius:10px;padding:12px;margin-bottom:10px;border-top:4px solid var(--turf)}
+.m.live{border-top-color:var(--flag)}
+.score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;text-align:center;gap:8px;font-weight:600}
+.score b{font-size:2.2rem;font-weight:800;white-space:nowrap}
+small{color:var(--mute);display:block;text-align:center}
+ul{list-style:none;padding:0;margin:8px 0 0}li{border-top:1px solid #e3e9e4;padding:6px 0}
+li button{width:auto;padding:2px 8px;float:left}
+dialog{border:0;border-radius:12px;width:min(92vw,400px)}
+#toast{position:fixed;top:env(safe-area-inset-top);inset-inline:8px;background:var(--flag);border-radius:10px;padding:12px;text-align:center;font-weight:800;z-index:5}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="toast" role="alert" hidden></div>
+<header><h1>⚽ ملعبي مباشر</h1><nav>
+<button data-tab="matches" class="on">المباريات</button><button data-tab="players">اللاعبين</button><button data-tab="admin">الإدارة</button></nav></header>
+<main>
+<section id="matches"><small>جاري التحميل…</small></section>
+<section id="players" hidden></section>
+<section id="admin" hidden>
+<form id="login"><h2>دخول المدير</h2><input id="email" type="email" placeholder="الإيميل" required><input id="pass" type="password" placeholder="كلمة المرور" required><button class="go">دخول</button></form>
+<div id="panel" hidden>
+<form id="fteam"><h2>فريق جديد</h2><input name="name" placeholder="اسم الفريق" required><button class="go">ضيف الفريق</button></form>
+<form id="fplayer"><h2>لاعب جديد</h2><select name="team_id" class="teams" required></select><input name="name" placeholder="اسم اللاعب" required>
+<div class="row"><input name="number" type="number" placeholder="الرقم"><select name="position"><option>مهاجم</option><option>وسط</option><option>دفاع</option><option>حارس</option></select></div>
+<div class="row"><input name="age" type="number" placeholder="العمر"><input name="height_cm" type="number" placeholder="الطول (سم)"><select name="foot"><option>يمين</option><option>يسار</option><option>الاثنين</option></select></div>
+<button class="go">ضيف اللاعب</button></form>
+<form id="fmatch"><h2>حجز مباراة</h2><select name="team_a" class="teams" required></select><select name="team_b" class="teams" required></select>
+<input name="starts_at" type="datetime-local" required><input name="video_url" type="url" placeholder="رابط البث (اختياري)"><button class="go">احجز</button></form>
+<div class="row"><button id="logout">تسجيل خروج</button></div>
+</div></section>
+</main>
+<dialog id="dlg"><form id="fgoal" method="dialog"><h2 id="gtitle"></h2><select name="scorer_id" aria-label="الهداف"></select><select name="assist_id" aria-label="الأسيست"></select>
+<button class="go">سجّل الهدف</button><button type="button" id="gcancel">إلغاء</button></form></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://gzdcxnxqsbgduqyygqjc.supabase.co','sb_publishable_DUkM-1aalmV3JySBTOXnzA_6zX0s9Tt');
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let D={teams:[],players:[],matches:[],goals:[]}, admin=false, goalFor, timer;
+function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(timer);timer=setTimeout(()=>e.hidden=true,5000)}
+const by=(list,id)=>list.find(x=>x.id===id)||{};
+const tname=id=>esc(by(D.teams,id).name), pname=id=>esc(by(D.players,id).name||'غير محدد');
+
+async function load(){
+ const res=await Promise.all(Object.keys(D).map(t=>db.from(t).select('*')));
+ if(res.some(r=>r.error)){$('#matches').innerHTML='<small>ما گدرت أتصل بالسيرفر. تأكد من الإنترنت وحدّث الصفحة.</small>';return}
+ Object.keys(D).forEach((k,i)=>D[k]=res[i].data);render();
+}
+function card(m){
+ const g=D.goals.filter(x=>x.match_id===m.id).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+ const n=t=>g.filter(x=>x.team_id===t).length, live=m.status==='live';
+ const when=new Date(m.starts_at).toLocaleString('ar-IQ',{weekday:'long',day:'numeric',month:'numeric',hour:'numeric',minute:'2-digit'});
+ const state=live?'🔴 مباشر، الدقيقة '+(Math.floor((Date.now()-new Date(m.started_at))/60000)+1):m.status==='finished'?'انتهت، '+when:when;
+ const btn=(a,v,t)=>`<button class="go" data-act="${a}" data-id="${m.id}" data-v="${v}">${t}</button>`;
+ let ctl='';
+ if(admin&&m.status==='scheduled')ctl=`<div class="row">${btn('status','live','ابدأ المباراة')}</div>`;
+ if(admin&&live)ctl=`<div class="row">${btn('goal',m.team_a,'⚽ '+tname(m.team_a))}${btn('goal',m.team_b,'⚽ '+tname(m.team_b))}</div><div class="row">${btn('status','finished','إنهاء المباراة')}</div>`;
+ return `<article class="m ${live?'live':''}"><small>${state}</small>
+ <div class="score"><span>${tname(m.team_a)}</span><b>${m.status==='scheduled'?'ضد':n(m.team_a)+' - '+n(m.team_b)}</b><span>${tname(m.team_b)}</span></div>
+ ${/^https:\/\//.test(m.video_url)?`<small><a href="${esc(m.video_url)}" target="_blank" rel="noopener">📺 شاهد البث</a></small>`:''}
+ <ul>${g.map(x=>`<li>⚽ <b>${pname(x.scorer_id)}</b> (${tname(x.team_id)}) د${Number(x.minute)||''}${x.assist_id?'، أسيست '+pname(x.assist_id):''}${admin?`<button data-act="del" data-id="${x.id}">حذف</button>`:''}</li>`).join('')}</ul>${ctl}</article>`;
+}
+function render(){
+ const rank={live:0,scheduled:1,finished:2};
+ const ms=[...D.matches].sort((a,b)=>rank[a.status]-rank[b.status]||(a.status==='finished'?-1:1)*a.starts_at.localeCompare(b.starts_at));
+ $('#matches').innerHTML=ms.map(card).join('')||'<small>ماكو مباريات بعد. ادخل من «الإدارة» وأضف فريقين ثم احجز مباراة.</small>';
+ const c=(k,id)=>D.goals.filter(g=>g[k]===id).length;
+ $('#players').innerHTML=[...D.players].sort((a,b)=>c('scorer_id',b.id)-c('scorer_id',a.id)).map(p=>`<article class="m"><b>${esc(p.number)} ${esc(p.name)}</b> — ${tname(p.team_id)}<br>${esc(p.position)}، العمر ${esc(p.age??'-')}، الطول ${esc(p.height_cm??'-')}، القدم ${esc(p.foot)}<br>أهداف: ${c('scorer_id',p.id)}، أسيست: ${c('assist_id',p.id)}</article>`).join('')||'<small>ماكو لاعبين بعد.</small>';
+ document.querySelectorAll('.teams').forEach(s=>{const v=s.value;s.innerHTML='<option value="">اختار الفريق</option>'+D.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');s.value=v});
+}
+async function run(q,ok){const {data,error}=await q.select();
+ if(error||!data.length){toast('ما انحفظ: '+(error?error.message:'ما عندك صلاحية'));return false}
+ if(ok)toast(ok);load();return true}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;const {tab,act,id,v}=b.dataset;
+ if(tab){document.querySelectorAll('section').forEach(s=>s.hidden=s.id!==tab);document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b))}
+ if(act==='status'){if(v==='finished'&&!confirm('تنهي المباراة؟'))return;
+  run(db.from('matches').update(v==='live'?{status:v,started_at:new Date().toISOString()}:{status:v,ended_at:new Date().toISOString()}).eq('id',id))}
+ if(act==='del'&&confirm('تحذف الهدف؟'))run(db.from('goals').delete().eq('id',id));
+ if(act==='goal'){goalFor={match:by(D.matches,id),team:v};
+  const opts=D.players.filter(p=>p.team_id===v).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#gtitle').textContent='هدف لـ '+by(D.teams,v).name;
+  $('[name=scorer_id]').innerHTML='<option value="">الهداف غير محدد</option>'+opts;
+  $('[name=assist_id]').innerHTML='<option value="">بدون أسيست</option>'+opts;$('#dlg').showModal()}
+});
+$('#gcancel').onclick=()=>$('#dlg').close();
+$('#fgoal').onsubmit=e=>{const f=new FormData(e.target),s=f.get('scorer_id')||null,a=f.get('assist_id')||null;
+ if(s&&s===a){e.preventDefault();toast('الهداف وصاحب الأسيست لازم يختلفون');return}
+ const m=goalFor.match;run(db.from('goals').insert({match_id:m.id,team_id:goalFor.team,scorer_id:s,assist_id:a,minute:Math.floor((Date.now()-new Date(m.started_at))/60000)+1}))};
+[['fteam','teams','انضاف الفريق'],['fplayer','players','انضاف اللاعب'],['fmatch','matches','انحجزت المباراة']].forEach(([id,table,ok])=>{
+ $('#'+id).onsubmit=async e=>{e.preventDefault();const f=e.target,o=Object.fromEntries(new FormData(f));
+  for(const k in o)o[k]=o[k].trim()||null;
+  if(table==='matches'){if(o.team_a===o.team_b)return toast('اختار فريقين مختلفين');o.starts_at=new Date(o.starts_at).toISOString()}
+  if(await run(db.from(table).insert(o),ok))f.reset()}});
+$('#login').onsubmit=async e=>{e.preventDefault();const {error}=await db.auth.signInWithPassword({email:$('#email').value.trim(),password:$('#pass').value});if(error)toast('الإيميل أو كلمة المرور غلط')};
+$('#logout').onclick=()=>db.auth.signOut();
+db.auth.onAuthStateChange((ev,session)=>setTimeout(async()=>{
+ admin=!!session&&(await db.rpc('is_admin')).data===true;
+ $('#login').hidden=admin;$('#panel').hidden=!admin;render()}));
+db.channel('live').on('postgres_changes',{event:'*',schema:'public'},async p=>{await load();
+ if(p.table==='goals'&&p.eventType==='INSERT')toast('⚽ هدف لفريق '+by(D.teams,p.new.team_id).name+(p.new.scorer_id?'، سجله '+by(D.players,p.new.scorer_id).name:''))}).subscribe();
+setInterval(render,30000);document.addEventListener('visibilitychange',()=>document.hidden||load());load();
+</script></body></html>
